@@ -11,6 +11,12 @@ if (!JWT_SECRET) {
   throw new Error("JWT_SECRET is not defined");
 }
 
+if (JWT_SECRET.length < 32) {
+  throw new Error(
+    "JWT_SECRET is too short. Use at least 32 random characters.",
+  );
+}
+
 const BCRYPT_COST = 12;
 
 // Checked against when the email is unknown, so the time a login takes
@@ -92,6 +98,7 @@ export async function loginUser(input: LoginInput) {
     },
     JWT_SECRET,
     {
+      algorithm: "HS256",
       expiresIn: "7d",
     },
   );
