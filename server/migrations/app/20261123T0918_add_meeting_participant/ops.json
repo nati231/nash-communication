@@ -1,0 +1,245 @@
+[
+  {
+    "id": "table.MeetingParticipant",
+    "label": "Create table \"MeetingParticipant\"",
+    "summary": "Creates table \"MeetingParticipant\"",
+    "operationClass": "additive",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "table",
+        "name": "MeetingParticipant"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure table \"MeetingParticipant\" does not exist",
+        "sql": "SELECT (to_regclass($1)) IS NULL AS \"result\"",
+        "params": [
+          "\"public\".\"MeetingParticipant\""
+        ]
+      }
+    ],
+    "execute": [
+      {
+        "description": "create table \"MeetingParticipant\"",
+        "sql": "CREATE TABLE \"public\".\"MeetingParticipant\" (\n  \"createdAt\" timestamptz DEFAULT (now()) NOT NULL,\n  \"id\" text NOT NULL,\n  \"meetingId\" text NOT NULL,\n  \"userId\" text NOT NULL,\n  PRIMARY KEY (\"id\")\n)",
+        "params": []
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify table \"MeetingParticipant\" exists",
+        "sql": "SELECT (to_regclass($1)) IS NOT NULL AS \"result\"",
+        "params": [
+          "\"public\".\"MeetingParticipant\""
+        ]
+      }
+    ]
+  },
+  {
+    "id": "unique.MeetingParticipant.MeetingParticipant_meetingId_userId_key",
+    "label": "Add unique constraint on \"MeetingParticipant\" (meetingId, userId)",
+    "operationClass": "additive",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "unique",
+        "name": "MeetingParticipant_meetingId_userId_key",
+        "table": "MeetingParticipant"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure constraint \"MeetingParticipant_meetingId_userId_key\" does not exist",
+        "sql": "SELECT NOT EXISTS (SELECT 1 AS \"one\" FROM \"pg_constraint\" AS \"c\" INNER JOIN \"pg_namespace\" AS \"n\" ON \"n\".\"oid\" = \"c\".\"connamespace\" WHERE (\"c\".\"conname\" = $1 AND \"n\".\"nspname\" = $2 AND \"c\".\"conrelid\" = to_regclass($3))) AS \"result\"",
+        "params": [
+          "MeetingParticipant_meetingId_userId_key",
+          "public",
+          "\"public\".\"MeetingParticipant\""
+        ]
+      }
+    ],
+    "execute": [
+      {
+        "description": "add unique constraint \"MeetingParticipant_meetingId_userId_key\"",
+        "sql": "ALTER TABLE \"public\".\"MeetingParticipant\" ADD CONSTRAINT \"MeetingParticipant_meetingId_userId_key\" UNIQUE (\"meetingId\", \"userId\")"
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify constraint \"MeetingParticipant_meetingId_userId_key\" exists",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"pg_constraint\" AS \"c\" INNER JOIN \"pg_namespace\" AS \"n\" ON \"n\".\"oid\" = \"c\".\"connamespace\" WHERE (\"c\".\"conname\" = $1 AND \"n\".\"nspname\" = $2 AND \"c\".\"conrelid\" = to_regclass($3))) AS \"result\"",
+        "params": [
+          "MeetingParticipant_meetingId_userId_key",
+          "public",
+          "\"public\".\"MeetingParticipant\""
+        ]
+      }
+    ]
+  },
+  {
+    "id": "index.MeetingParticipant.MeetingParticipant_meetingId_idx_ebb79f08",
+    "label": "Create index \"MeetingParticipant_meetingId_idx_ebb79f08\" on \"MeetingParticipant\"",
+    "operationClass": "additive",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "index",
+        "name": "MeetingParticipant_meetingId_idx_ebb79f08",
+        "table": "MeetingParticipant"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure index \"MeetingParticipant_meetingId_idx_ebb79f08\" does not exist",
+        "sql": "SELECT (to_regclass($1)) IS NULL AS \"result\"",
+        "params": [
+          "\"public\".\"MeetingParticipant_meetingId_idx_ebb79f08\""
+        ]
+      }
+    ],
+    "execute": [
+      {
+        "description": "create index \"MeetingParticipant_meetingId_idx_ebb79f08\"",
+        "sql": "CREATE INDEX \"MeetingParticipant_meetingId_idx_ebb79f08\" ON \"public\".\"MeetingParticipant\" (\"meetingId\")",
+        "params": []
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify index \"MeetingParticipant_meetingId_idx_ebb79f08\" exists",
+        "sql": "SELECT (to_regclass($1)) IS NOT NULL AS \"result\"",
+        "params": [
+          "\"public\".\"MeetingParticipant_meetingId_idx_ebb79f08\""
+        ]
+      }
+    ]
+  },
+  {
+    "id": "index.MeetingParticipant.MeetingParticipant_userId_idx_a489d58a",
+    "label": "Create index \"MeetingParticipant_userId_idx_a489d58a\" on \"MeetingParticipant\"",
+    "operationClass": "additive",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "index",
+        "name": "MeetingParticipant_userId_idx_a489d58a",
+        "table": "MeetingParticipant"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure index \"MeetingParticipant_userId_idx_a489d58a\" does not exist",
+        "sql": "SELECT (to_regclass($1)) IS NULL AS \"result\"",
+        "params": [
+          "\"public\".\"MeetingParticipant_userId_idx_a489d58a\""
+        ]
+      }
+    ],
+    "execute": [
+      {
+        "description": "create index \"MeetingParticipant_userId_idx_a489d58a\"",
+        "sql": "CREATE INDEX \"MeetingParticipant_userId_idx_a489d58a\" ON \"public\".\"MeetingParticipant\" (\"userId\")",
+        "params": []
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify index \"MeetingParticipant_userId_idx_a489d58a\" exists",
+        "sql": "SELECT (to_regclass($1)) IS NOT NULL AS \"result\"",
+        "params": [
+          "\"public\".\"MeetingParticipant_userId_idx_a489d58a\""
+        ]
+      }
+    ]
+  },
+  {
+    "id": "foreignKey.MeetingParticipant.MeetingParticipant_meetingId_fkey",
+    "label": "Add foreign key \"MeetingParticipant_meetingId_fkey\" on \"MeetingParticipant\"",
+    "operationClass": "additive",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "foreignKey",
+        "name": "MeetingParticipant_meetingId_fkey",
+        "table": "MeetingParticipant"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure FK \"MeetingParticipant_meetingId_fkey\" does not exist",
+        "sql": "SELECT NOT EXISTS (SELECT 1 AS \"one\" FROM \"pg_constraint\" AS \"c\" INNER JOIN \"pg_namespace\" AS \"n\" ON \"n\".\"oid\" = \"c\".\"connamespace\" WHERE (\"c\".\"conname\" = $1 AND \"n\".\"nspname\" = $2 AND \"c\".\"conrelid\" = to_regclass($3))) AS \"result\"",
+        "params": [
+          "MeetingParticipant_meetingId_fkey",
+          "public",
+          "\"public\".\"MeetingParticipant\""
+        ]
+      }
+    ],
+    "execute": [
+      {
+        "description": "add FK \"MeetingParticipant_meetingId_fkey\"",
+        "sql": "ALTER TABLE \"public\".\"MeetingParticipant\"\nADD CONSTRAINT \"MeetingParticipant_meetingId_fkey\"\nFOREIGN KEY (\"meetingId\")\nREFERENCES \"public\".\"Meeting\" (\"id\")"
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify FK \"MeetingParticipant_meetingId_fkey\" exists",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"pg_constraint\" AS \"c\" INNER JOIN \"pg_namespace\" AS \"n\" ON \"n\".\"oid\" = \"c\".\"connamespace\" WHERE (\"c\".\"conname\" = $1 AND \"n\".\"nspname\" = $2 AND \"c\".\"conrelid\" = to_regclass($3))) AS \"result\"",
+        "params": [
+          "MeetingParticipant_meetingId_fkey",
+          "public",
+          "\"public\".\"MeetingParticipant\""
+        ]
+      }
+    ]
+  },
+  {
+    "id": "foreignKey.MeetingParticipant.MeetingParticipant_userId_fkey",
+    "label": "Add foreign key \"MeetingParticipant_userId_fkey\" on \"MeetingParticipant\"",
+    "operationClass": "additive",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "foreignKey",
+        "name": "MeetingParticipant_userId_fkey",
+        "table": "MeetingParticipant"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure FK \"MeetingParticipant_userId_fkey\" does not exist",
+        "sql": "SELECT NOT EXISTS (SELECT 1 AS \"one\" FROM \"pg_constraint\" AS \"c\" INNER JOIN \"pg_namespace\" AS \"n\" ON \"n\".\"oid\" = \"c\".\"connamespace\" WHERE (\"c\".\"conname\" = $1 AND \"n\".\"nspname\" = $2 AND \"c\".\"conrelid\" = to_regclass($3))) AS \"result\"",
+        "params": [
+          "MeetingParticipant_userId_fkey",
+          "public",
+          "\"public\".\"MeetingParticipant\""
+        ]
+      }
+    ],
+    "execute": [
+      {
+        "description": "add FK \"MeetingParticipant_userId_fkey\"",
+        "sql": "ALTER TABLE \"public\".\"MeetingParticipant\"\nADD CONSTRAINT \"MeetingParticipant_userId_fkey\"\nFOREIGN KEY (\"userId\")\nREFERENCES \"public\".\"User\" (\"id\")"
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify FK \"MeetingParticipant_userId_fkey\" exists",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"pg_constraint\" AS \"c\" INNER JOIN \"pg_namespace\" AS \"n\" ON \"n\".\"oid\" = \"c\".\"connamespace\" WHERE (\"c\".\"conname\" = $1 AND \"n\".\"nspname\" = $2 AND \"c\".\"conrelid\" = to_regclass($3))) AS \"result\"",
+        "params": [
+          "MeetingParticipant_userId_fkey",
+          "public",
+          "\"public\".\"MeetingParticipant\""
+        ]
+      }
+    ]
+  }
+]

@@ -20,6 +20,10 @@
       "model": "Meeting",
       "namespace": "public"
     },
+    "MeetingParticipant": {
+      "model": "MeetingParticipant",
+      "namespace": "public"
+    },
     "Message": {
       "model": "Message",
       "namespace": "public"
@@ -382,6 +386,21 @@
                   "model": "User",
                   "namespace": "public"
                 }
+              },
+              "participants": {
+                "cardinality": "1:N",
+                "on": {
+                  "localFields": [
+                    "id"
+                  ],
+                  "targetFields": [
+                    "meetingId"
+                  ]
+                },
+                "to": {
+                  "model": "MeetingParticipant",
+                  "namespace": "public"
+                }
               }
             },
             "storage": {
@@ -404,6 +423,90 @@
               },
               "namespaceId": "public",
               "table": "Meeting"
+            }
+          },
+          "MeetingParticipant": {
+            "fields": {
+              "createdAt": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/timestamptz-string@1",
+                  "kind": "scalar"
+                }
+              },
+              "id": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
+              "meetingId": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
+              "userId": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              }
+            },
+            "relations": {
+              "meeting": {
+                "cardinality": "N:1",
+                "nullable": false,
+                "on": {
+                  "localFields": [
+                    "meetingId"
+                  ],
+                  "targetFields": [
+                    "id"
+                  ]
+                },
+                "to": {
+                  "model": "Meeting",
+                  "namespace": "public"
+                }
+              },
+              "user": {
+                "cardinality": "N:1",
+                "nullable": false,
+                "on": {
+                  "localFields": [
+                    "userId"
+                  ],
+                  "targetFields": [
+                    "id"
+                  ]
+                },
+                "to": {
+                  "model": "User",
+                  "namespace": "public"
+                }
+              }
+            },
+            "storage": {
+              "fields": {
+                "createdAt": {
+                  "column": "createdAt"
+                },
+                "id": {
+                  "column": "id"
+                },
+                "meetingId": {
+                  "column": "meetingId"
+                },
+                "userId": {
+                  "column": "userId"
+                }
+              },
+              "namespaceId": "public",
+              "table": "MeetingParticipant"
             }
           },
           "Message": {
@@ -625,6 +728,21 @@
                 },
                 "to": {
                   "model": "Message",
+                  "namespace": "public"
+                }
+              },
+              "participations": {
+                "cardinality": "1:N",
+                "on": {
+                  "localFields": [
+                    "id"
+                  ],
+                  "targetFields": [
+                    "userId"
+                  ]
+                },
+                "to": {
+                  "model": "MeetingParticipant",
                   "namespace": "public"
                 }
               }
@@ -980,6 +1098,99 @@
               },
               "uniques": []
             },
+            "MeetingParticipant": {
+              "columns": {
+                "createdAt": {
+                  "codecId": "pg/timestamptz-string@1",
+                  "default": {
+                    "expression": "now()",
+                    "kind": "function"
+                  },
+                  "nativeType": "timestamptz",
+                  "nullable": false
+                },
+                "id": {
+                  "codecId": "pg/text@1",
+                  "nativeType": "text",
+                  "nullable": false
+                },
+                "meetingId": {
+                  "codecId": "pg/text@1",
+                  "nativeType": "text",
+                  "nullable": false
+                },
+                "userId": {
+                  "codecId": "pg/text@1",
+                  "nativeType": "text",
+                  "nullable": false
+                }
+              },
+              "foreignKeys": [
+                {
+                  "source": {
+                    "columns": [
+                      "meetingId"
+                    ],
+                    "namespaceId": "public",
+                    "tableName": "MeetingParticipant"
+                  },
+                  "target": {
+                    "columns": [
+                      "id"
+                    ],
+                    "namespaceId": "public",
+                    "tableName": "Meeting"
+                  }
+                },
+                {
+                  "source": {
+                    "columns": [
+                      "userId"
+                    ],
+                    "namespaceId": "public",
+                    "tableName": "MeetingParticipant"
+                  },
+                  "target": {
+                    "columns": [
+                      "id"
+                    ],
+                    "namespaceId": "public",
+                    "tableName": "User"
+                  }
+                }
+              ],
+              "indexes": [
+                {
+                  "columns": [
+                    "meetingId"
+                  ],
+                  "name": "MeetingParticipant_meetingId_idx_ebb79f08",
+                  "prefix": "MeetingParticipant_meetingId_idx",
+                  "unique": false
+                },
+                {
+                  "columns": [
+                    "userId"
+                  ],
+                  "name": "MeetingParticipant_userId_idx_a489d58a",
+                  "prefix": "MeetingParticipant_userId_idx",
+                  "unique": false
+                }
+              ],
+              "primaryKey": {
+                "columns": [
+                  "id"
+                ]
+              },
+              "uniques": [
+                {
+                  "columns": [
+                    "meetingId",
+                    "userId"
+                  ]
+                }
+              ]
+            },
             "Message": {
               "columns": {
                 "content": {
@@ -1147,10 +1358,10 @@
         "kind": "postgres-schema"
       }
     },
-    "storageHash": "8accdfe9233a3fe67d414d5546ddec60061559f8b08f450425134d0fdf6e9268"
+    "storageHash": "9ebd4ce624d959aa30b61e8e522ce5d206bb8ee0492dc66b93135e4be3e62a73"
   },
   "execution": {
-    "executionHash": "8558a6f1c5e691fa9b547b9dbb43522d1189bebbaf82a8a89f3f388b98179935",
+    "executionHash": "1f301935d29bed8ccf1c93a405504b0191a0059480833715dc2311d4c181b572",
     "mutations": {
       "defaults": [
         {
@@ -1193,6 +1404,17 @@
           },
           "ref": {
             "entry": "Meeting",
+            "field": "id",
+            "namespace": "public"
+          }
+        },
+        {
+          "onCreate": {
+            "id": "uuidv4",
+            "kind": "generator"
+          },
+          "ref": {
+            "entry": "MeetingParticipant",
             "field": "id",
             "namespace": "public"
           }

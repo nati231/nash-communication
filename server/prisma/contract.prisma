@@ -10,11 +10,12 @@ namespace public {
     createdAt    TimestamptzString @default(now())
     updatedAt    TimestamptzString @default(now())
 
-    conversations ConversationMember[]
-    memberships   ConversationMember[]
-    messages      Message[]
-    meetings      Meeting[]
-    files         File[]
+    conversations  ConversationMember[]
+    memberships    ConversationMember[]
+    messages       Message[]
+    meetings       Meeting[]
+    files          File[]
+    participations MeetingParticipant[]
 
     @@unique([email])
   }
@@ -60,8 +61,9 @@ namespace public {
     createdAt TimestamptzString @default(now())
     updatedAt TimestamptzString @default(now())
 
-    host  User   @relation(fields: [hostId], references: [id])
-    files File[]
+    host         User                 @relation(fields: [hostId], references: [id])
+    files        File[]
+    participants MeetingParticipant[]
 
     @@index([hostId])
   }
@@ -80,5 +82,18 @@ namespace public {
     uploader User    @relation(fields: [uploaderId], references: [id])
 
     @@index([meetingId, createdAt])
+  }
+
+  model MeetingParticipant {
+    id        String            @id @default(uuid())
+    meetingId String
+    userId    String
+    createdAt TimestamptzString @default(now())
+
+    meeting Meeting @relation(fields: [meetingId], references: [id])
+    user    User    @relation(fields: [userId], references: [id])
+
+    @@unique([meetingId, userId])
+    @@index([userId])
   }
 }

@@ -34,9 +34,9 @@ import type {
 } from '@prisma/orm-postgres/contract/types';
 
 export type StorageHash =
-  StorageHashBase<'8accdfe9233a3fe67d414d5546ddec60061559f8b08f450425134d0fdf6e9268'>;
+  StorageHashBase<'9ebd4ce624d959aa30b61e8e522ce5d206bb8ee0492dc66b93135e4be3e62a73'>;
 export type ExecutionHash =
-  ExecutionHashBase<'8558a6f1c5e691fa9b547b9dbb43522d1189bebbaf82a8a89f3f388b98179935'>;
+  ExecutionHashBase<'1f301935d29bed8ccf1c93a405504b0191a0059480833715dc2311d4c181b572'>;
 export type ProfileHash =
   ProfileHashBase<'3916f444a8a17ad749191acf9e08dad97d1a327b88c2f1d45d12f240296aa8b2'>;
 
@@ -278,6 +278,12 @@ export type FieldOutputTypes = {
       readonly title: CodecTypes['pg/text@1']['output'];
       readonly updatedAt: CodecTypes['pg/timestamptz-string@1']['output'];
     };
+    readonly MeetingParticipant: {
+      readonly createdAt: CodecTypes['pg/timestamptz-string@1']['output'];
+      readonly id: CodecTypes['pg/text@1']['output'];
+      readonly meetingId: CodecTypes['pg/text@1']['output'];
+      readonly userId: CodecTypes['pg/text@1']['output'];
+    };
     readonly Message: {
       readonly content: CodecTypes['pg/text@1']['output'];
       readonly conversationId: CodecTypes['pg/text@1']['output'];
@@ -325,6 +331,12 @@ export type FieldInputTypes = {
       readonly id: CodecTypes['pg/text@1']['input'];
       readonly title: CodecTypes['pg/text@1']['input'];
       readonly updatedAt: CodecTypes['pg/timestamptz-string@1']['input'];
+    };
+    readonly MeetingParticipant: {
+      readonly createdAt: CodecTypes['pg/timestamptz-string@1']['input'];
+      readonly id: CodecTypes['pg/text@1']['input'];
+      readonly meetingId: CodecTypes['pg/text@1']['input'];
+      readonly userId: CodecTypes['pg/text@1']['input'];
     };
     readonly Message: {
       readonly content: CodecTypes['pg/text@1']['input'];
@@ -374,6 +386,12 @@ export type StorageColumnTypes = {
       readonly title: CodecTypes['pg/text@1']['output'];
       readonly updatedAt: CodecTypes['pg/timestamptz-string@1']['output'];
     };
+    readonly MeetingParticipant: {
+      readonly createdAt: CodecTypes['pg/timestamptz-string@1']['output'];
+      readonly id: CodecTypes['pg/text@1']['output'];
+      readonly meetingId: CodecTypes['pg/text@1']['output'];
+      readonly userId: CodecTypes['pg/text@1']['output'];
+    };
     readonly Message: {
       readonly content: CodecTypes['pg/text@1']['output'];
       readonly conversationId: CodecTypes['pg/text@1']['output'];
@@ -421,6 +439,12 @@ export type StorageColumnInputTypes = {
       readonly id: CodecTypes['pg/text@1']['input'];
       readonly title: CodecTypes['pg/text@1']['input'];
       readonly updatedAt: CodecTypes['pg/timestamptz-string@1']['input'];
+    };
+    readonly MeetingParticipant: {
+      readonly createdAt: CodecTypes['pg/timestamptz-string@1']['input'];
+      readonly id: CodecTypes['pg/text@1']['input'];
+      readonly meetingId: CodecTypes['pg/text@1']['input'];
+      readonly userId: CodecTypes['pg/text@1']['input'];
     };
     readonly Message: {
       readonly content: CodecTypes['pg/text@1']['input'];
@@ -480,7 +504,17 @@ export namespace Models {
     updatedAt: CodecTypes['pg/timestamptz-string@1']['output'];
     files: public_File[];
     host: public_User;
-    readonly [RelationKeys]?: 'files' | 'host';
+    participants: public_MeetingParticipant[];
+    readonly [RelationKeys]?: 'files' | 'host' | 'participants';
+  };
+  export type public_MeetingParticipant = {
+    createdAt: CodecTypes['pg/timestamptz-string@1']['output'];
+    id: CodecTypes['pg/text@1']['output'];
+    meetingId: CodecTypes['pg/text@1']['output'];
+    userId: CodecTypes['pg/text@1']['output'];
+    meeting: public_Meeting;
+    user: public_User;
+    readonly [RelationKeys]?: 'meeting' | 'user';
   };
   export type public_Message = {
     content: CodecTypes['pg/text@1']['output'];
@@ -505,7 +539,9 @@ export namespace Models {
     meetings: public_Meeting[];
     memberships: public_ConversationMember[];
     messages: public_Message[];
-    readonly [RelationKeys]?: 'conversations' | 'files' | 'meetings' | 'memberships' | 'messages';
+    participations: public_MeetingParticipant[];
+    readonly [RelationKeys]?:
+      'conversations' | 'files' | 'meetings' | 'memberships' | 'messages' | 'participations';
   };
 }
 
@@ -515,6 +551,7 @@ export declare const models: {
     ConversationMember: Models.public_ConversationMember;
     File: Models.public_File;
     Meeting: Models.public_Meeting;
+    MeetingParticipant: Models.public_MeetingParticipant;
     Message: Models.public_Message;
     User: Models.public_User;
   };
@@ -778,6 +815,73 @@ type ContractBase = Omit<
                 },
               ];
             };
+            readonly MeetingParticipant: {
+              columns: {
+                readonly createdAt: {
+                  readonly nativeType: 'timestamptz';
+                  readonly codecId: 'pg/timestamptz-string@1';
+                  readonly nullable: false;
+                  readonly default: { readonly kind: 'function'; readonly expression: 'now()' };
+                };
+                readonly id: {
+                  readonly nativeType: 'text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: false;
+                };
+                readonly meetingId: {
+                  readonly nativeType: 'text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: false;
+                };
+                readonly userId: {
+                  readonly nativeType: 'text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: false;
+                };
+              };
+              primaryKey: { readonly columns: readonly ['id'] };
+              uniques: readonly [{ readonly columns: readonly ['meetingId', 'userId'] }];
+              indexes: readonly [
+                {
+                  readonly name: 'MeetingParticipant_meetingId_idx_ebb79f08';
+                  readonly prefix: 'MeetingParticipant_meetingId_idx';
+                  readonly columns: readonly ['meetingId'];
+                  readonly unique: false;
+                },
+                {
+                  readonly name: 'MeetingParticipant_userId_idx_a489d58a';
+                  readonly prefix: 'MeetingParticipant_userId_idx';
+                  readonly columns: readonly ['userId'];
+                  readonly unique: false;
+                },
+              ];
+              foreignKeys: readonly [
+                {
+                  readonly source: {
+                    readonly namespaceId: 'public' & NamespaceId;
+                    readonly tableName: 'MeetingParticipant';
+                    readonly columns: readonly ['meetingId'];
+                  };
+                  readonly target: {
+                    readonly namespaceId: 'public' & NamespaceId;
+                    readonly tableName: 'Meeting';
+                    readonly columns: readonly ['id'];
+                  };
+                },
+                {
+                  readonly source: {
+                    readonly namespaceId: 'public' & NamespaceId;
+                    readonly tableName: 'MeetingParticipant';
+                    readonly columns: readonly ['userId'];
+                  };
+                  readonly target: {
+                    readonly namespaceId: 'public' & NamespaceId;
+                    readonly tableName: 'User';
+                    readonly columns: readonly ['id'];
+                  };
+                },
+              ];
+            };
             readonly Message: {
               columns: {
                 readonly content: {
@@ -922,6 +1026,10 @@ type ContractBase = Omit<
     };
     readonly File: { readonly namespace: 'public' & NamespaceId; readonly model: 'File' };
     readonly Meeting: { readonly namespace: 'public' & NamespaceId; readonly model: 'Meeting' };
+    readonly MeetingParticipant: {
+      readonly namespace: 'public' & NamespaceId;
+      readonly model: 'MeetingParticipant';
+    };
     readonly Message: { readonly namespace: 'public' & NamespaceId; readonly model: 'Message' };
     readonly User: { readonly namespace: 'public' & NamespaceId; readonly model: 'User' };
   };
@@ -1163,6 +1271,17 @@ type ContractBase = Omit<
                   readonly targetFields: readonly ['id'];
                 };
               };
+              readonly participants: {
+                readonly to: {
+                  readonly namespace: 'public' & NamespaceId;
+                  readonly model: 'MeetingParticipant';
+                };
+                readonly cardinality: '1:N';
+                readonly on: {
+                  readonly localFields: readonly ['id'];
+                  readonly targetFields: readonly ['meetingId'];
+                };
+              };
             };
             readonly storage: {
               readonly table: 'Meeting';
@@ -1173,6 +1292,62 @@ type ContractBase = Omit<
                 readonly id: { readonly column: 'id' };
                 readonly title: { readonly column: 'title' };
                 readonly updatedAt: { readonly column: 'updatedAt' };
+              };
+            };
+          };
+          readonly MeetingParticipant: {
+            readonly fields: {
+              readonly createdAt: {
+                readonly nullable: false;
+                readonly type: {
+                  readonly kind: 'scalar';
+                  readonly codecId: 'pg/timestamptz-string@1';
+                };
+              };
+              readonly id: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly meetingId: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly userId: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+            };
+            readonly relations: {
+              readonly meeting: {
+                readonly to: {
+                  readonly namespace: 'public' & NamespaceId;
+                  readonly model: 'Meeting';
+                };
+                readonly cardinality: 'N:1';
+                readonly nullable: false;
+                readonly on: {
+                  readonly localFields: readonly ['meetingId'];
+                  readonly targetFields: readonly ['id'];
+                };
+              };
+              readonly user: {
+                readonly to: { readonly namespace: 'public' & NamespaceId; readonly model: 'User' };
+                readonly cardinality: 'N:1';
+                readonly nullable: false;
+                readonly on: {
+                  readonly localFields: readonly ['userId'];
+                  readonly targetFields: readonly ['id'];
+                };
+              };
+            };
+            readonly storage: {
+              readonly table: 'MeetingParticipant';
+              readonly namespaceId: 'public';
+              readonly fields: {
+                readonly createdAt: { readonly column: 'createdAt' };
+                readonly id: { readonly column: 'id' };
+                readonly meetingId: { readonly column: 'meetingId' };
+                readonly userId: { readonly column: 'userId' };
               };
             };
           };
@@ -1327,6 +1502,17 @@ type ContractBase = Omit<
                   readonly targetFields: readonly ['senderId'];
                 };
               };
+              readonly participations: {
+                readonly to: {
+                  readonly namespace: 'public' & NamespaceId;
+                  readonly model: 'MeetingParticipant';
+                };
+                readonly cardinality: '1:N';
+                readonly on: {
+                  readonly localFields: readonly ['id'];
+                  readonly targetFields: readonly ['userId'];
+                };
+              };
             };
             readonly storage: {
               readonly table: 'User';
@@ -1399,6 +1585,14 @@ type ContractBase = Omit<
           readonly onCreate: { readonly id: 'uuidv4'; readonly kind: 'generator' };
           readonly ref: {
             readonly entry: 'Meeting';
+            readonly field: 'id';
+            readonly namespace: 'public';
+          };
+        },
+        {
+          readonly onCreate: { readonly id: 'uuidv4'; readonly kind: 'generator' };
+          readonly ref: {
+            readonly entry: 'MeetingParticipant';
             readonly field: 'id';
             readonly namespace: 'public';
           };
