@@ -31,6 +31,8 @@ type Ack = (response: {
   error?: string;
   message?: MeetingMessage;
   participants?: Participant[];
+  host?: boolean;
+  waiting?: boolean;
 }) => void;
 
 type MeetingJoinPayload = {
@@ -68,6 +70,22 @@ type SignalEvent =
   | "meeting:webrtc:offer"
   | "meeting:webrtc:answer"
   | "meeting:webrtc:ice";
+
+// ---------------------------------------------------------------
+// HOST APPROVAL TYPES
+// ---------------------------------------------------------------
+type WaitingGuest = {
+  socketId: string;
+  userId: string;
+  name: string;
+};
+
+type AdmitPayload = {
+  meetingId?: string;
+  socketId?: string;
+};
+
+type AdmitAck = (response: { success: boolean; error?: string }) => void;
 
 // ---------------------------------------------------------------
 // WHITEBOARD TYPES
@@ -120,6 +138,8 @@ const MAX_MEETING_ID_LENGTH = 200;
 const MAX_NAME_LENGTH = 100;
 const MAX_MESSAGE_LENGTH = 5000;
 
+const MAX_WAITING_PER_MEETING = 50;
+
 const MAX_BOARD_ITEMS = 500;
 const MAX_POINTS_PER_ITEM = 2000;
 const MAX_POINTS_PER_BATCH = 200;
@@ -142,7 +162,15 @@ const BOARD_COLOR_PATTERN = /^#[0-9a-fA-F]{6}$/;
 // It is removed when the last person leaves the meeting.
 const boards = new Map<string, BoardState>();
 
+// People waiting for the host to let them in: meetingId -> socketId -> guest.
+// Kept in server memory only. Admitted people are saved in the database.
+const waitingByMeeting = new Map<string, Map<string, WaitingGuest>>();
+
 const meetingRoom = (meetingId: string) => `meeting:${meetingId}`;
+
+// Only the host's sockets are in this room. It is used to tell the host who
+// is waiting.
+const hostRoom = (meetingId: string) => `meeting-host:${meetingId}`;
 
 function isNonEmptyString(value: unknown): value is string {
   return typeof value === "string" && value.trim().length > 0;
@@ -158,6 +186,41 @@ function clamp(value: number, min: number, max: number) {
 
 function roundCoordinate(value: number) {
   return Math.round(clamp(value, 0, 1) * 10000) / 10000;
+}
+
+function waitingList(meetingId: string): WaitingGuest[] {
+  return [...(waitingByMeeting.get(meetingId)?.values() ?? [])];
+}
+
+// Returns true if the guest was on the list.
+function removeWaiting(meetingId: string, socketId: string): boolean {
+  const guests = waitingByMeeting.get(meetingId);
+  if (!guests) return false;
+
+  const removed = guests.delete(socketId);
+
+  if (guests.size === 0) waitingByMeeting.delete(meetingId);
+
+  return removed;
+}
+
+// True if the host has already let this person into the meeting.
+// The row that comes back is checked again, so an unexpected lookup result
+// keeps the person waiting instead of letting them in.
+async function isAdmitted(
+  meetingId: string,
+  userId: string,
+): Promise<boolean> {
+  const row = await prisma.orm.public.MeetingParticipant.first({
+    meetingId,
+    userId,
+  });
+
+  return (
+    !!row &&
+    String(row.meetingId) === meetingId &&
+    String(row.userId) === userId
+  );
 }
 
 function cleanPoint(value: unknown): BoardPoint | null {
@@ -250,9 +313,10 @@ function cleanBoardItem(value: unknown, userId: string): BoardItem | null {
 }
 
 /**
- * Single authoritative implementation of meeting join/leave, chat, screen-share
- * notices, file-change notices, whiteboard and WebRTC signaling relay.
- * registerSocketHandlers.ts calls this once per authenticated socket.
+ * Single authoritative implementation of meeting join/leave, host approval,
+ * chat, screen-share notices, file-change notices, whiteboard and WebRTC
+ * signaling relay. registerSocketHandlers.ts calls this once per
+ * authenticated socket.
  * Do not register meeting:join / meeting:leave anywhere else.
  */
 export function registerMeetingChatHandlers(
@@ -268,6 +332,12 @@ export function registerMeetingChatHandlers(
   // Meetings in which this socket is currently sharing its screen.
   const sharingMeetings = new Set<string>();
   socket.data.meetingSharing = sharingMeetings;
+
+  // Meetings this socket joined as the host (the person who created them).
+  const hostMeetings = new Set<string>();
+
+  // Meetings this socket is currently waiting to be let into.
+  const waitingMeetings = new Set<string>();
 
   // Light protection against a browser flooding the whiteboard events.
   let boardWindowStart = Date.now();
@@ -305,6 +375,22 @@ export function registerMeetingChatHandlers(
     }
 
     if (others === 0) boards.delete(meetingId);
+  }
+
+  // Tells the host the current waiting list. Sent as a whole every time, so
+  // a missed update can never leave the host's screen wrong.
+  function sendWaitingList(meetingId: string) {
+    io.to(hostRoom(meetingId)).emit("meeting:waiting-list", {
+      meetingId,
+      guests: waitingList(meetingId),
+    });
+  }
+
+  // Takes this socket off a meeting's waiting list.
+  function stopWaiting(meetingId: string) {
+    waitingMeetings.delete(meetingId);
+
+    if (removeWaiting(meetingId, socket.id)) sendWaitingList(meetingId);
   }
 
   function buildParticipant(name?: string): Participant {
@@ -353,6 +439,11 @@ export function registerMeetingChatHandlers(
 
     joinedMeetings.delete(meetingId);
     sharingMeetings.delete(meetingId);
+
+    if (hostMeetings.delete(meetingId)) {
+      void socket.leave(hostRoom(meetingId));
+    }
+
     const room = meetingRoom(meetingId);
     void socket.leave(room);
 
@@ -369,10 +460,13 @@ export function registerMeetingChatHandlers(
   // JOIN
   // Client: socket.emit("meeting:join", { meetingId, name }, ack)
   //
-  // The meeting must exist in the database. The lookup is the only slow step;
-  // joining the room and listing its members still happen together with no
-  // waiting in between, so two people joining at the same time can never both
-  // miss each other.
+  // The meeting must exist. The host (the person who created it) and people the
+  // host has already admitted go straight in. Everyone else is put on the
+  // waiting list and told so; they get nothing from the meeting until the host
+  // admits them, and then the browser joins again.
+  //
+  // Ack when let in:  { success: true, participants, host }
+  // Ack when waiting: { success: false, waiting: true, error }
   // ---------------------------------------------------------------
   socket.on(
     "meeting:join",
@@ -405,8 +499,67 @@ export function registerMeetingChatHandlers(
           return;
         }
 
-        // The person may have disconnected while the meeting was being checked.
+        const isHost = String(meeting.hostId) === user.userId;
+        const allowed = isHost || (await isAdmitted(meetingId, user.userId));
+
+        // The person may have disconnected while the checks were running.
         if (!socket.connected) return;
+
+        if (!allowed) {
+          const alreadyWaiting = waitingByMeeting
+            .get(meetingId)
+            ?.has(socket.id);
+
+          if (!alreadyWaiting) {
+            // The name shown to the host comes from the database, not from
+            // anything the browser claims.
+            const account = await prisma.orm.public.User.first({
+              id: user.userId,
+            });
+
+            if (!socket.connected) return;
+
+            let guests = waitingByMeeting.get(meetingId);
+
+            if (guests && guests.size >= MAX_WAITING_PER_MEETING) {
+              callback?.({
+                success: false,
+                error:
+                  "Too many people are waiting to join this meeting. Try again later.",
+              });
+              return;
+            }
+
+            if (!guests) {
+              guests = new Map<string, WaitingGuest>();
+              waitingByMeeting.set(meetingId, guests);
+            }
+
+            guests.set(socket.id, {
+              socketId: socket.id,
+              userId: user.userId,
+              name:
+                String(account?.name ?? "")
+                  .trim()
+                  .slice(0, MAX_NAME_LENGTH) ||
+                user.email ||
+                "Guest",
+            });
+
+            waitingMeetings.add(meetingId);
+            sendWaitingList(meetingId);
+          }
+
+          callback?.({
+            success: false,
+            waiting: true,
+            error: "Waiting for the host to let you in.",
+          });
+          return;
+        }
+
+        // Let in. A person who was waiting is no longer waiting.
+        stopWaiting(meetingId);
 
         const room = meetingRoom(meetingId);
         const participant = buildParticipant(payload.name);
@@ -416,9 +569,22 @@ export function registerMeetingChatHandlers(
 
         void socket.join(room);
 
+        if (isHost) {
+          hostMeetings.add(meetingId);
+          void socket.join(hostRoom(meetingId));
+        }
+
         const participants = listOtherParticipants(meetingId);
 
-        callback?.({ success: true, participants });
+        callback?.({ success: true, participants, host: isHost });
+
+        // The host is shown whoever is already waiting.
+        if (isHost) {
+          socket.emit("meeting:waiting-list", {
+            meetingId,
+            guests: waitingList(meetingId),
+          });
+        }
 
         // A repeated join from the same socket must not be announced twice.
         if (!alreadyJoined) {
@@ -435,14 +601,99 @@ export function registerMeetingChatHandlers(
   );
 
   // ---------------------------------------------------------------
+  // ADMIT / DENY  (host only)
+  // Client: socket.emit("meeting:admit", { meetingId, socketId }, ack)
+  //         socket.emit("meeting:deny",  { meetingId, socketId }, ack)
+  //
+  // The person's user ID is taken from the waiting list kept by the server,
+  // never from the request.
+  // ---------------------------------------------------------------
+  function findWaitingGuest(
+    payload: AdmitPayload,
+  ): { meetingId: string; guest: WaitingGuest } | string {
+    if (!isNonEmptyString(payload?.meetingId) || !isNonEmptyString(payload?.socketId)) {
+      return "A meeting and a person are required.";
+    }
+
+    const meetingId = payload.meetingId.trim();
+
+    if (!hostMeetings.has(meetingId)) {
+      return "Only the host can do that.";
+    }
+
+    const guest = waitingByMeeting.get(meetingId)?.get(payload.socketId.trim());
+
+    if (!guest) return "That person is no longer waiting.";
+
+    return { meetingId, guest };
+  }
+
+  socket.on("meeting:admit", async (payload: AdmitPayload, ack?: AdmitAck) => {
+    const callback = typeof ack === "function" ? ack : undefined;
+
+    const found = findWaitingGuest(payload);
+
+    if (typeof found === "string") {
+      callback?.({ success: false, error: found });
+      return;
+    }
+
+    const { meetingId, guest } = found;
+
+    try {
+      if (!(await isAdmitted(meetingId, guest.userId))) {
+        await prisma.orm.public.MeetingParticipant.create({
+          meetingId,
+          userId: guest.userId,
+        });
+      }
+    } catch (error) {
+      console.error("meeting:admit failed:", error);
+      callback?.({ success: false, error: "Could not admit that person." });
+      return;
+    }
+
+    removeWaiting(meetingId, guest.socketId);
+
+    io.to(guest.socketId).emit("meeting:admitted", { meetingId });
+    sendWaitingList(meetingId);
+
+    callback?.({ success: true });
+  });
+
+  socket.on("meeting:deny", (payload: AdmitPayload, ack?: AdmitAck) => {
+    const callback = typeof ack === "function" ? ack : undefined;
+
+    const found = findWaitingGuest(payload);
+
+    if (typeof found === "string") {
+      callback?.({ success: false, error: found });
+      return;
+    }
+
+    const { meetingId, guest } = found;
+
+    removeWaiting(meetingId, guest.socketId);
+
+    io.to(guest.socketId).emit("meeting:denied", { meetingId });
+    sendWaitingList(meetingId);
+
+    callback?.({ success: true });
+  });
+
+  // ---------------------------------------------------------------
   // LEAVE
   // Client: socket.emit("meeting:leave", { meetingId })
+  // Also cancels a request to join that is still waiting.
   // ---------------------------------------------------------------
   socket.on(
     "meeting:leave",
     (payload: MeetingLeavePayload, ack?: () => void) => {
       if (isNonEmptyString(payload?.meetingId)) {
-        leaveMeeting(payload.meetingId.trim());
+        const meetingId = payload.meetingId.trim();
+
+        leaveMeeting(meetingId);
+        stopWaiting(meetingId);
       }
 
       if (typeof ack === "function") ack();
@@ -901,6 +1152,10 @@ export function registerMeetingChatHandlers(
   // "disconnecting" fires while the socket is still in its rooms.
   // ---------------------------------------------------------------
   socket.on("disconnecting", () => {
+    for (const meetingId of [...waitingMeetings]) {
+      stopWaiting(meetingId);
+    }
+
     for (const meetingId of joinedMeetings.keys()) {
       dropBoardIfEmpty(meetingId);
 
@@ -913,5 +1168,6 @@ export function registerMeetingChatHandlers(
 
     joinedMeetings.clear();
     sharingMeetings.clear();
+    hostMeetings.clear();
   });
 }
