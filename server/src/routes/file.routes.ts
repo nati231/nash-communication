@@ -81,19 +81,29 @@ async function removeStoredFile(storedName: string) {
   }
 }
 
-// Stops the request before anything happens if the meeting does not exist.
-async function requireMeeting(
+// Stops the request before anything happens unless the meeting exists and the
+// person is its host or has been let in by the host. Runs after authenticate,
+// and before the upload is received, so a refused person's file is never saved.
+async function requireMeetingAccess(
   req: AuthenticatedRequest,
   res: Response,
   next: NextFunction,
 ) {
   try {
     const meetingId = paramOf(req.params["meetingId"]);
+    const userId = req.user?.userId;
 
     if (!meetingId) {
       return res.status(400).json({
         success: false,
         message: "A meeting ID is required",
+      });
+    }
+
+    if (!userId) {
+      return res.status(401).json({
+        success: false,
+        message: "Authorization token is required",
       });
     }
 
@@ -108,13 +118,36 @@ async function requireMeeting(
       });
     }
 
+    if (String(meeting.hostId) === userId) {
+      return next();
+    }
+
+    // The row that comes back is checked again, so an unexpected lookup
+    // result refuses the person instead of letting them in.
+    const row = await prisma.orm.public.MeetingParticipant.first({
+      meetingId,
+      userId,
+    });
+
+    const admitted =
+      !!row &&
+      String(row.meetingId) === meetingId &&
+      String(row.userId) === userId;
+
+    if (!admitted) {
+      return res.status(403).json({
+        success: false,
+        message: "You haven't been let into this meeting.",
+      });
+    }
+
     return next();
   } catch (error) {
-    console.error("Meeting lookup failed:", error);
+    console.error("Meeting access check failed:", error);
 
     return res.status(500).json({
       success: false,
-      message: "Could not check the meeting",
+      message: "Could not check your access to the meeting",
     });
   }
 }
@@ -154,7 +187,7 @@ const upload = multer({
 router.get(
   "/",
   authenticate,
-  requireMeeting,
+  requireMeetingAccess,
   async (req: AuthenticatedRequest, res: Response) => {
     try {
       const meetingId = paramOf(req.params["meetingId"]);
@@ -195,7 +228,7 @@ router.get(
 router.get(
   "/:fileId",
   authenticate,
-  requireMeeting,
+  requireMeetingAccess,
   async (req: AuthenticatedRequest, res: Response) => {
     try {
       const meetingId = paramOf(req.params["meetingId"]);
@@ -252,7 +285,7 @@ router.get(
 );
 
 // POST /api/meetings/:meetingId/files   (form field name: "file")
-router.post("/", authenticate, requireMeeting, (req: AuthenticatedRequest, res: Response) => {
+router.post("/", authenticate, requireMeetingAccess, (req: AuthenticatedRequest, res: Response) => {
   upload.single("file")(req, res, async (uploadError: unknown) => {
     if (uploadError) {
       if (uploadError instanceof multer.MulterError) {
