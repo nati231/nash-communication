@@ -14,6 +14,12 @@ type Participant = {
   sharing?: boolean;
 };
 
+type WaitingGuest = {
+  socketId: string;
+  userId: string;
+  name: string;
+};
+
 type ChatMessage = {
   id: string;
   meetingId: string;
@@ -38,6 +44,8 @@ type Ack = {
   error?: string;
   participants?: Participant[];
   message?: ChatMessage;
+  host?: boolean;
+  waiting?: boolean;
 };
 
 type Signal = {
@@ -277,11 +285,17 @@ export default function MeetingPage() {
   const pendingIceRef = useRef(new Map<string, RTCIceCandidateInit[]>());
   const participantsRef = useRef(new Map<string, Participant>());
   const joinedRef = useRef(false);
+  const deniedRef = useRef(false);
   const sharingRef = useRef(false);
   const shareStartingRef = useRef(false);
 
   const [connected, setConnected] = useState(false);
   const [joined, setJoined] = useState(false);
+  const [waiting, setWaiting] = useState(false);
+  const [denied, setDenied] = useState(false);
+  const [isHost, setIsHost] = useState(false);
+  const [waitingGuests, setWaitingGuests] = useState<WaitingGuest[]>([]);
+  const [actingOn, setActingOn] = useState("");
   const [participants, setParticipants] = useState<Participant[]>([]);
   const [remoteStreams, setRemoteStreams] = useState<
     Record<string, MediaStream>
@@ -718,12 +732,14 @@ export default function MeetingPage() {
     if (file) void uploadFile(file);
   };
 
-  // Keep the local preview attached to the local stream.
+  // Keep the local preview attached to the local stream. The preview element
+  // is created again when the page switches between the waiting screen and the
+  // meeting, so those changes re-attach it too.
   useEffect(() => {
     if (localVideoRef.current) {
       localVideoRef.current.srcObject = localStreamRef.current;
     }
-  }, [cameraOn, micOn]);
+  }, [cameraOn, micOn, waiting, denied, joined]);
 
   useEffect(() => {
     if (!meetingId) return;
@@ -744,30 +760,39 @@ export default function MeetingPage() {
       }, 1500);
     };
 
-    const onConnect = () => {
-      if (cancelled) return;
-      setConnected(true);
-      setStatus("Joining meeting…");
-
-      // After a reconnect we get a new socket id, so start from a clean slate.
-      closeAllPeers();
+    // Asks the server to let us into the meeting. The host and people the host
+    // has already admitted go straight in. Everyone else is put on the waiting
+    // list, and the server tells us when the host decides.
+    const attemptJoin = () => {
+      if (cancelled || deniedRef.current) return;
 
       socket?.timeout(10000).emit(
         "meeting:join",
         { meetingId, name: getName() },
         (timeoutError: Error | null, response: Ack) => {
-          if (cancelled) return;
-          if (timeoutError || !response?.success) {
+          if (cancelled || deniedRef.current) return;
+
+          if (timeoutError) {
             setStatus("Could not join meeting.");
-            setError(
-              timeoutError
-                ? "Server did not acknowledge the join."
-                : response?.error || "Meeting join failed."
-            );
+            setError("Server did not acknowledge the join.");
+            return;
+          }
+
+          if (response?.waiting) {
+            setWaiting(true);
+            setStatus("Waiting for the host to let you in…");
+            return;
+          }
+
+          if (!response?.success) {
+            setStatus("Could not join meeting.");
+            setError(response?.error || "Meeting join failed.");
             return;
           }
 
           joinedRef.current = true;
+          setWaiting(false);
+          setIsHost(Boolean(response.host));
           setJoined(true);
           setStatus("Joined meeting");
 
@@ -789,6 +814,69 @@ export default function MeetingPage() {
           void fetchFiles();
         }
       );
+    };
+
+    const onConnect = () => {
+      if (cancelled) return;
+      setConnected(true);
+
+      // A person the host turned away is not sent back into the queue by a
+      // reconnect.
+      if (deniedRef.current) return;
+
+      setStatus("Joining meeting…");
+
+      // After a reconnect we get a new socket id, so start from a clean slate.
+      closeAllPeers();
+
+      attemptJoin();
+    };
+
+    const onAdmitted = (data: { meetingId?: string }) => {
+      if (cancelled || data?.meetingId !== meetingId) return;
+
+      setStatus("The host let you in. Joining…");
+      attemptJoin();
+    };
+
+    const onDenied = (data: { meetingId?: string }) => {
+      if (cancelled || data?.meetingId !== meetingId) return;
+
+      deniedRef.current = true;
+      setWaiting(false);
+      setDenied(true);
+      setStatus("The host declined your request.");
+
+      // Nothing to show or send any more, so let go of the camera.
+      stopLocalMedia();
+      setCameraOn(false);
+      setMicOn(false);
+    };
+
+    const onWaitingList = (data: { meetingId?: string; guests?: unknown }) => {
+      if (cancelled || data?.meetingId !== meetingId) return;
+
+      const next: WaitingGuest[] = [];
+
+      if (Array.isArray(data.guests)) {
+        for (const entry of data.guests) {
+          if (!entry || typeof entry !== "object") continue;
+
+          const { socketId, userId, name } = entry as Record<string, unknown>;
+
+          if (typeof socketId !== "string" || typeof userId !== "string") {
+            continue;
+          }
+
+          next.push({
+            socketId,
+            userId,
+            name: typeof name === "string" && name ? name : "Guest",
+          });
+        }
+      }
+
+      setWaitingGuests(next);
     };
 
     const onParticipantJoined = (data: {
@@ -913,6 +1001,8 @@ export default function MeetingPage() {
       setConnected(false);
       setJoined(false);
       joinedRef.current = false;
+      setIsHost(false);
+      setWaitingGuests([]);
       setStatus("Disconnected. Trying to reconnect…");
       // The server forgets a share when the socket drops, so end ours too.
       void stopScreenShare(false);
@@ -953,6 +1043,9 @@ export default function MeetingPage() {
       socket.on("connect", onConnect);
       socket.on("connect_error", onConnectError);
       socket.on("disconnect", onDisconnect);
+      socket.on("meeting:admitted", onAdmitted);
+      socket.on("meeting:denied", onDenied);
+      socket.on("meeting:waiting-list", onWaitingList);
       socket.on("meeting:participant-joined", onParticipantJoined);
       socket.on("meeting:participant-left", onParticipantLeft);
       socket.on("meeting:screen-share", onScreenShare);
@@ -974,6 +1067,9 @@ export default function MeetingPage() {
         socket.off("connect", onConnect);
         socket.off("connect_error", onConnectError);
         socket.off("disconnect", onDisconnect);
+        socket.off("meeting:admitted", onAdmitted);
+        socket.off("meeting:denied", onDenied);
+        socket.off("meeting:waiting-list", onWaitingList);
         socket.off("meeting:participant-joined", onParticipantJoined);
         socket.off("meeting:participant-left", onParticipantLeft);
         socket.off("meeting:screen-share", onScreenShare);
@@ -1059,12 +1155,55 @@ export default function MeetingPage() {
     setBoardOpen(false);
 
     setJoined(false);
+    setWaiting(false);
+    setIsHost(false);
+    setWaitingGuests([]);
     setConnected(false);
     setStatus("You left the meeting.");
     closeAllPeers();
     stopLocalMedia();
     setCameraOn(false);
     setMicOn(false);
+  };
+
+  // A person who is still waiting changes their mind.
+  const cancelWaiting = () => {
+    leaveMeeting();
+    router.push("/");
+  };
+
+  // The host lets a waiting person in, or turns them away.
+  const answerGuest = (guestSocketId: string, action: "admit" | "deny") => {
+    const socket = socketRef.current;
+    if (!socket?.connected || actingOn) return;
+
+    setActingOn(guestSocketId);
+    setError("");
+
+    socket.timeout(10000).emit(
+      `meeting:${action}`,
+      { meetingId, socketId: guestSocketId },
+      (
+        timeoutError: Error | null,
+        response?: { success: boolean; error?: string }
+      ) => {
+        setActingOn("");
+
+        if (timeoutError) {
+          setError("The server didn't answer. Check your connection.");
+          return;
+        }
+
+        if (!response?.success) {
+          setError(
+            response?.error ||
+              (action === "admit"
+                ? "Could not let that person in."
+                : "Could not decline that request.")
+          );
+        }
+      }
+    );
   };
 
   const toggleTrack = (kind: "audio" | "video") => {
@@ -1102,6 +1241,81 @@ export default function MeetingPage() {
     );
   };
 
+  const errorBanner = error ? (
+    <div className="mb-4 rounded-lg border border-red-500/40 bg-red-950/50 p-3 text-sm text-red-200">
+      {error}
+      <button className="ml-3 underline" onClick={() => setError("")}>
+        Dismiss
+      </button>
+    </div>
+  ) : null;
+
+  // The host turned this person away.
+  if (denied) {
+    return (
+      <main className="min-h-screen bg-slate-950 p-4 text-white md:p-6">
+        <div className="mx-auto max-w-xl">
+          <h1 className="text-2xl font-bold">Request declined</h1>
+          <p className="mt-1 text-sm text-slate-400">Meeting ID: {meetingId}</p>
+          {errorBanner}
+          <div className="mt-5 rounded-xl bg-slate-900 p-5">
+            <p className="text-base">
+              The host didn’t let you into this meeting.
+            </p>
+            <p className="mt-1 text-sm text-slate-400">
+              You can ask the host to let you in, then reload this page to
+              ask again.
+            </p>
+            <button
+              onClick={() => router.push("/")}
+              className="mt-4 rounded-lg bg-slate-800 px-4 py-2"
+            >
+              Back to home
+            </button>
+          </div>
+        </div>
+      </main>
+    );
+  }
+
+  // Not in the meeting yet: waiting for the host to decide.
+  if (waiting) {
+    return (
+      <main className="min-h-screen bg-slate-950 p-4 text-white md:p-6">
+        <div className="mx-auto max-w-xl">
+          <h1 className="text-2xl font-bold">Waiting to join</h1>
+          <p className="mt-1 text-sm text-slate-400">Meeting ID: {meetingId}</p>
+          {errorBanner}
+          <div className="mt-5 rounded-xl bg-slate-900 p-4">
+            <video
+              ref={localVideoRef}
+              autoPlay
+              muted
+              playsInline
+              className="aspect-video w-full rounded-lg bg-black object-cover"
+            />
+            <p className="mt-2 text-xs text-slate-500">
+              This is your camera. Nobody in the meeting can see you yet.
+            </p>
+            <p className="mt-4 text-lg font-semibold">
+              Waiting for the host to let you in…
+            </p>
+            <p className="mt-1 text-sm text-slate-400">
+              You’ll join automatically as soon as the host lets you in. Keep
+              this page open.
+            </p>
+            <button
+              onClick={cancelWaiting}
+              className="mt-4 rounded-lg bg-slate-800 px-4 py-2"
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      </main>
+    );
+  }
+
   return (
     <main className="min-h-screen bg-slate-950 p-4 text-white md:p-6">
       <header className="mb-5 flex flex-wrap items-center justify-between gap-3">
@@ -1117,12 +1331,41 @@ export default function MeetingPage() {
         </div>
       </header>
 
-      {error && (
-        <div className="mb-4 rounded-lg border border-red-500/40 bg-red-950/50 p-3 text-sm text-red-200">
-          {error}
-          <button className="ml-3 underline" onClick={() => setError("")}>
-            Dismiss
-          </button>
+      {errorBanner}
+
+      {isHost && waitingGuests.length > 0 && (
+        <div className="mb-4 rounded-xl border border-amber-500/40 bg-amber-950/40 p-4">
+          <h2 className="text-lg font-semibold text-amber-200">
+            People waiting ({waitingGuests.length})
+          </h2>
+          <ul className="mt-3 space-y-2">
+            {waitingGuests.map((guest) => (
+              <li
+                key={guest.socketId}
+                className="flex items-center justify-between gap-3 rounded-lg bg-slate-900 p-3"
+              >
+                <span className="min-w-0 truncate text-sm">{guest.name}</span>
+                <span className="flex shrink-0 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => answerGuest(guest.socketId, "admit")}
+                    disabled={actingOn !== ""}
+                    className="rounded-lg bg-emerald-700 px-3 py-1.5 text-sm disabled:opacity-50"
+                  >
+                    Admit
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => answerGuest(guest.socketId, "deny")}
+                    disabled={actingOn !== ""}
+                    className="rounded-lg bg-slate-700 px-3 py-1.5 text-sm disabled:opacity-50"
+                  >
+                    Deny
+                  </button>
+                </span>
+              </li>
+            ))}
+          </ul>
         </div>
       )}
 
