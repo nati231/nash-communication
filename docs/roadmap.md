@@ -48,14 +48,16 @@ Allow users to securely create accounts and authenticate.
 - [x] Create registration page
 - [x] Create login page
 - [ ] Create logout functionality
-- [ ] Hash passwords
+- [x] Hash passwords
 - [x] Create authentication middleware
 - [ ] Protect private routes
 - [ ] Create user profile
 - [ ] Test authentication
 
-Notes: the meeting and chat pages already redirect to the login page when the
-saved token is missing or rejected. Other private routes are not covered yet.
+Notes: passwords are hashed with bcrypt (cost 12). Tokens are signed with
+HS256, last 7 days, and the secret must be at least 32 characters. The meeting
+and chat pages redirect to the login page when the saved token is missing or
+rejected. Other pages are not covered yet.
 
 ---
 
@@ -72,16 +74,18 @@ Create persistent application data.
 - [ ] Design database schema
 - [x] Create User model
 - [x] Create Meeting model
-- [ ] Create MeetingParticipant model
+- [x] Create MeetingParticipant model
 - [x] Create File model
 - [x] Run migrations
 - [ ] Test database operations
 
 Notes: Prisma 8 workflow used here: edit prisma/contract.prisma, run
-`npx prisma contract emit`, then `npx prisma migration plan --name <name>
---from <hash of the database's current version>`, check that the plan lists only
-the intended changes, then `npx prisma db migrate`. The default origin in
-migrations/app/refs/db.json is out of date, so always pass --from.
+`npx prisma contract emit` (from the server folder), then
+`npx prisma migration plan --name <name> --from <hash of the database's current
+version>`, check that the plan lists only the intended changes, then
+`npx prisma db migrate`, then `npx prisma db verify`. The default origin in
+migrations/app/refs/db.json is out of date, so always pass --from. Run Prisma
+commands from the server folder, where prisma.config.ts lives.
 
 ---
 
@@ -98,11 +102,16 @@ Create the backend foundation.
 - [x] Configure TypeScript
 - [x] Create API structure
 - [x] Add environment configuration
-- [ ] Add request validation
+- [x] Add request validation
 - [ ] Add error handling
 - [x] Create user endpoints
 - [x] Create meeting endpoints
 - [x] Connect backend to PostgreSQL
+
+Notes: validation covers sign-up, login, meeting creation, file uploads and user
+search. It is not complete for every field everywhere. Sign-up and login now
+hide unexpected error details; the rest of the API still needs the same
+treatment.
 
 ---
 
@@ -170,7 +179,7 @@ Allow multiple participants in the same meeting.
 - [ ] Improve meeting UI
 
 Notes: tested with two participants. Meetings with three or more people have
-not been tested yet.
+not been tested yet, including two guests waiting at the same time.
 
 ---
 
@@ -233,13 +242,13 @@ Allow meeting participants to securely share files.
 - [x] Create file UI
 - [x] Test unauthorized access
 
-Notes: uploads need a login, the meeting must exist, files are limited to
-10 MB and a fixed list of types, and they are stored under random names in
-server/uploads. Known gaps, for the Security phase: any logged-in person who
-knows a meeting's ID can list and download its files, because the database does
-not record who joined a meeting; nothing deletes files when a meeting ends; and
-files live on local disk instead of cloud storage. Only the "no login" case was
-tested through the browser; a request with a wrong meeting ID was not tested.
+Notes: uploads, listing and downloads need a login, an existing meeting, and
+being either the host or someone the host has admitted. Files are limited to
+10 MB and a fixed list of types, and are stored under random names in
+server/uploads. Known gaps: nothing deletes files when a meeting ends, files
+live on local disk instead of cloud storage, and the host cannot delete a file.
+The "not admitted" refusal and the "no login" refusal were tested; an upload
+sent to a wrong meeting ID was not.
 
 ---
 
@@ -283,26 +292,48 @@ Harden Nash against common security problems.
 
 ### Tasks
 
-- [ ] Review authentication
-- [ ] Review authorization
-- [ ] Review password handling
-- [ ] Validate API input
+- [x] Review authentication
+- [x] Review authorization
+- [x] Review password handling
+- [x] Validate API input
 - [ ] Validate WebSocket events
-- [ ] Secure file uploads
-- [ ] Add rate limiting
+- [x] Secure file uploads
+- [x] Add rate limiting
 - [ ] Review CORS
 - [ ] Review cookies/tokens
 - [ ] Review XSS protection
 - [ ] Review CSRF considerations
 - [ ] Review database security
-- [ ] Review environment variables
+- [x] Review environment variables
 - [ ] Review HTTPS requirements
 
-Notes: known item from earlier work: POST /api/meetings does not check the
-login and trusts the hostId sent by the browser, so someone could create a
-meeting in another person's name. The whiteboard events already validate their
-input on the server, but the other socket events (chat, screen share, signaling)
-have only basic checks and need a proper review.
+Done so far:
+- User search needs a login. Creating a meeting needs a login and the host is
+  taken from the token, not from the request.
+- Meetings are host-approval only. The person who created a meeting joins
+  directly; everyone else waits on a waiting list (kept in server memory, up to
+  50 people) until the host admits or denies them. Admitted people are saved in
+  the MeetingParticipant table, so they can rejoin without asking again. The
+  host cannot remove someone who has already been admitted.
+- meeting:join checks that the meeting exists in the database.
+- Rate limits (kept in server memory, per address): 10 failed logins per 15
+  minutes, 10 sign-ups per hour, 30 uploads per minute.
+- Sign-up and login validate their input and never send internal error text to
+  the browser; login takes the same time for unknown and known emails.
+- Tokens use a pinned algorithm (HS256). JWT_SECRET is a random 64-character
+  value and the server refuses to start with one shorter than 32 characters.
+  .env is not tracked by git and was never committed.
+
+Still open:
+- Validate WebSocket events: the whiteboard events validate their input
+  fully; chat, screen-share notices and WebRTC signaling have only basic checks
+  and no rate limits.
+- The login token is kept in localStorage, so a cross-site scripting bug would
+  expose it. Moving it to a cookie is a larger change to decide on.
+- Nothing limits how many whiteboards or waiting lists can exist at once, and
+  the sign-up page still reveals which emails are registered (fixing that needs
+  an email confirmation step).
+- CORS, XSS, CSRF, database security and HTTPS were not reviewed.
 
 ---
 
@@ -345,6 +376,18 @@ Deploy Nash.
 - [ ] Deploy
 - [ ] Test production
 - [ ] Update documentation
+
+Notes to remember for deployment:
+- Rate limits count per network address. Behind a hosting service's proxy the
+  server would see one address for everyone, so Express needs the "trust proxy"
+  setting.
+- Generate a separate JWT_SECRET for production; never reuse the one on your
+  computer.
+- Whiteboards, waiting lists and rate-limit counters live in one server's
+  memory. They are lost on restart, and running more than one server instance
+  would break them (and the Socket.IO rooms) unless a shared adapter is added.
+- Uploaded files are on local disk; move them to cloud storage.
+- Cameras and microphones only work on HTTPS (or localhost).
 
 ---
 
