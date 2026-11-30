@@ -2,6 +2,16 @@ import type { Server, Socket } from "socket.io";
 import { randomUUID } from "node:crypto";
 
 import { prisma } from "../config/prisma.js";
+import {
+  BOARD_ID_PATTERN,
+  MAX_POINTS_PER_BATCH,
+  boardAddProblem,
+  cleanBoardItem,
+  cleanPoints,
+  strokeExtendProblem,
+  type BoardItem,
+  type BoardState,
+} from "../validation/whiteboard.js";
 
 type AuthenticatedUser = {
   userId: string;
@@ -89,29 +99,8 @@ type AdmitAck = (response: { success: boolean; error?: string }) => void;
 
 // ---------------------------------------------------------------
 // WHITEBOARD TYPES
-// Positions are fractions of the board (0 to 1), so a drawing lines up on any
-// screen size. Widths and text sizes are in "board units": the client scales
-// them as if the board were 1000 units wide.
+// The drawing rules themselves live in ../validation/whiteboard.ts.
 // ---------------------------------------------------------------
-type BoardKind = "pen" | "eraser" | "line" | "rect" | "ellipse" | "text";
-
-type BoardPoint = { x: number; y: number };
-
-type BoardItem = {
-  id: string;
-  kind: BoardKind;
-  color: string;
-  width: number;
-  points: BoardPoint[];
-  text?: string;
-  userId: string;
-};
-
-type BoardState = {
-  items: BoardItem[];
-  totalPoints: number;
-};
-
 type BoardAck = (response: {
   success: boolean;
   error?: string;
@@ -140,23 +129,7 @@ const MAX_MESSAGE_LENGTH = 5000;
 
 const MAX_WAITING_PER_MEETING = 50;
 
-const MAX_BOARD_ITEMS = 500;
-const MAX_POINTS_PER_ITEM = 2000;
-const MAX_POINTS_PER_BATCH = 200;
-const MAX_TOTAL_POINTS = 60000;
-const MAX_BOARD_TEXT_LENGTH = 200;
 const MAX_BOARD_EVENTS_PER_SECOND = 120;
-
-const BOARD_KINDS = new Set<string>([
-  "pen",
-  "eraser",
-  "line",
-  "rect",
-  "ellipse",
-  "text",
-]);
-const BOARD_ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
-const BOARD_COLOR_PATTERN = /^#[0-9a-fA-F]{6}$/;
 
 // One whiteboard per meeting, kept in server memory only.
 // It is removed when the last person leaves the meeting.
@@ -174,18 +147,6 @@ const hostRoom = (meetingId: string) => `meeting-host:${meetingId}`;
 
 function isNonEmptyString(value: unknown): value is string {
   return typeof value === "string" && value.trim().length > 0;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null;
-}
-
-function clamp(value: number, min: number, max: number) {
-  return Math.min(max, Math.max(min, value));
-}
-
-function roundCoordinate(value: number) {
-  return Math.round(clamp(value, 0, 1) * 10000) / 10000;
 }
 
 function waitingList(meetingId: string): WaitingGuest[] {
@@ -221,95 +182,6 @@ async function isAdmitted(
     String(row.meetingId) === meetingId &&
     String(row.userId) === userId
   );
-}
-
-function cleanPoint(value: unknown): BoardPoint | null {
-  if (!isRecord(value)) return null;
-
-  const { x, y } = value;
-
-  if (
-    typeof x !== "number" ||
-    typeof y !== "number" ||
-    !Number.isFinite(x) ||
-    !Number.isFinite(y)
-  ) {
-    return null;
-  }
-
-  return { x: roundCoordinate(x), y: roundCoordinate(y) };
-}
-
-function cleanPoints(value: unknown, max: number): BoardPoint[] | null {
-  if (!Array.isArray(value) || value.length === 0 || value.length > max) {
-    return null;
-  }
-
-  const result: BoardPoint[] = [];
-
-  for (const entry of value) {
-    const point = cleanPoint(entry);
-    if (!point) return null;
-    result.push(point);
-  }
-
-  return result;
-}
-
-// Checks an item sent by a browser and returns a clean copy, or null if
-// anything about it is wrong. The sender's real user ID is always used.
-function cleanBoardItem(value: unknown, userId: string): BoardItem | null {
-  if (!isRecord(value)) return null;
-
-  const { id, kind, color, width, points, text } = value;
-
-  if (typeof id !== "string" || !BOARD_ID_PATTERN.test(id)) return null;
-  if (typeof kind !== "string" || !BOARD_KINDS.has(kind)) return null;
-  if (typeof color !== "string" || !BOARD_COLOR_PATTERN.test(color)) {
-    return null;
-  }
-  if (typeof width !== "number" || !Number.isFinite(width)) return null;
-
-  const boardKind = kind as BoardKind;
-  const cleanedPoints = cleanPoints(points, MAX_POINTS_PER_ITEM);
-
-  if (!cleanedPoints) return null;
-
-  if (
-    (boardKind === "line" ||
-      boardKind === "rect" ||
-      boardKind === "ellipse") &&
-    cleanedPoints.length !== 2
-  ) {
-    return null;
-  }
-
-  if (boardKind === "text" && cleanedPoints.length !== 1) return null;
-
-  const item: BoardItem = {
-    id,
-    kind: boardKind,
-    color: color.toLowerCase(),
-    width:
-      boardKind === "text" ? clamp(width, 8, 120) : clamp(width, 1, 60),
-    points: cleanedPoints,
-    userId,
-  };
-
-  if (boardKind === "text") {
-    if (typeof text !== "string") return null;
-
-    const cleanedText = text
-      .replace(/[\u0000-\u001f\u007f]/g, " ")
-      .trim()
-      .slice(0, MAX_BOARD_TEXT_LENGTH);
-
-    if (!cleanedText) return null;
-
-    item.text = cleanedText;
-  }
-
-  return item;
 }
 
 /**
@@ -835,24 +707,10 @@ export function registerMeetingChatHandlers(
       boards.set(meetingId, board);
     }
 
-    if (board.items.length >= MAX_BOARD_ITEMS) {
-      callback?.({
-        success: false,
-        error: "The board is full. Clear it to keep drawing.",
-      });
-      return;
-    }
+    const problem = boardAddProblem(board, item);
 
-    if (board.totalPoints + item.points.length > MAX_TOTAL_POINTS) {
-      callback?.({
-        success: false,
-        error: "The board has too much on it. Clear it to keep drawing.",
-      });
-      return;
-    }
-
-    if (board.items.some((existing) => existing.id === item.id)) {
-      callback?.({ success: false, error: "That drawing already exists." });
+    if (problem) {
+      callback?.({ success: false, error: problem });
       return;
     }
 
@@ -926,14 +784,10 @@ export function registerMeetingChatHandlers(
         return;
       }
 
-      if (
-        target.points.length + points.length > MAX_POINTS_PER_ITEM ||
-        board.totalPoints + points.length > MAX_TOTAL_POINTS
-      ) {
-        callback?.({
-          success: false,
-          error: "That stroke is too long. Lift the pen and start a new one.",
-        });
+      const problem = strokeExtendProblem(board, target, points.length);
+
+      if (problem) {
+        callback?.({ success: false, error: problem });
         return;
       }
 
