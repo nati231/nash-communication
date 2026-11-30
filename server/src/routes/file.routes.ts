@@ -9,38 +9,15 @@ import {
   authenticate,
   type AuthenticatedRequest,
 } from "../middleware/auth.middleware.js";
+import {
+  MAX_FILE_SIZE,
+  cleanFileName,
+  fileTypeProblem,
+  resolveStoredPath,
+} from "../validation/files.js";
 
 // Mounted by meeting.routes.ts at /api/meetings/:meetingId/files
 const router = Router({ mergeParams: true });
-
-const MAX_FILE_SIZE = 10 * 1024 * 1024; // 10 MB
-const MAX_NAME_LENGTH = 150;
-
-// Allowed extensions and the content types a browser may send for each.
-// Executables, scripts and SVG (which can contain scripts) are not on the list.
-const ALLOWED_TYPES: Record<string, string[]> = {
-  ".jpg": ["image/jpeg"],
-  ".jpeg": ["image/jpeg"],
-  ".png": ["image/png"],
-  ".gif": ["image/gif"],
-  ".webp": ["image/webp"],
-  ".pdf": ["application/pdf"],
-  ".txt": ["text/plain"],
-  ".csv": ["text/csv", "application/vnd.ms-excel"],
-  ".doc": ["application/msword"],
-  ".docx": [
-    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-  ],
-  ".xls": ["application/vnd.ms-excel"],
-  ".xlsx": [
-    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-  ],
-  ".ppt": ["application/vnd.ms-powerpoint"],
-  ".pptx": [
-    "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-  ],
-  ".zip": ["application/zip", "application/x-zip-compressed"],
-};
 
 // Files are kept in server/uploads (relative to where the server is started).
 const UPLOAD_DIR = path.resolve(process.cwd(), "uploads");
@@ -52,25 +29,6 @@ function paramOf(value: unknown): string {
   if (typeof value === "string") return value.trim();
   if (Array.isArray(value)) return String(value[0] ?? "").trim();
   return "";
-}
-
-// Browsers send file names as UTF-8, but the upload parser reads them as
-// latin1, which garbles non-English names. This undoes that, then cleans the
-// name so it is safe to show and to use in a download header.
-function cleanFileName(rawName: string): string {
-  const decoded = Buffer.from(rawName, "latin1").toString("utf8");
-
-  const cleaned = decoded
-    .replace(/[\\/]/g, "_")
-    .replace(/[\u0000-\u001f\u007f"]/g, "")
-    .trim();
-
-  const base = cleaned || "file";
-
-  if (base.length <= MAX_NAME_LENGTH) return base;
-
-  const ext = path.extname(base).slice(0, 12);
-  return base.slice(0, MAX_NAME_LENGTH - ext.length) + ext;
 }
 
 async function removeStoredFile(storedName: string) {
@@ -160,22 +118,10 @@ const upload = multer({
   }),
   limits: { fileSize: MAX_FILE_SIZE, files: 1 },
   fileFilter: (_req, file, cb) => {
-    const name = cleanFileName(file.originalname);
-    const extension = path.extname(name).toLowerCase();
-    const allowedMimeTypes = ALLOWED_TYPES[extension];
+    const problem = fileTypeProblem(file.originalname, file.mimetype);
 
-    if (!allowedMimeTypes) {
-      return cb(
-        new UploadRejectedError("This file type is not allowed."),
-      );
-    }
-
-    if (!allowedMimeTypes.includes(file.mimetype)) {
-      return cb(
-        new UploadRejectedError(
-          "The file's type does not match its extension.",
-        ),
-      );
+    if (problem) {
+      return cb(new UploadRejectedError(problem));
     }
 
     return cb(null, true);
@@ -252,11 +198,12 @@ router.get(
         });
       }
 
-      const fullPath = path.resolve(UPLOAD_DIR, String(record.storedName));
+      const fullPath = resolveStoredPath(
+        UPLOAD_DIR,
+        String(record.storedName),
+      );
 
-      // The stored name is a random ID we created, but check anyway so a
-      // damaged database row can never point outside the uploads folder.
-      if (!fullPath.startsWith(UPLOAD_DIR + path.sep)) {
+      if (!fullPath) {
         return res.status(404).json({
           success: false,
           message: "File not found",
