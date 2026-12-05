@@ -24,7 +24,9 @@ export function authenticateSocket(
       return;
     }
 
-    const decoded = jwt.verify(token, getJwtSecret());
+    const decoded = jwt.verify(token, getJwtSecret(), {
+      algorithms: ["HS256"],
+    });
 
     if (typeof decoded === "string") {
       next(new Error("Invalid token payload"));
