@@ -39,7 +39,14 @@ function main() {
 
   const child = spawn(
     process.execPath,
-    ["--import", "tsx", "--test", "--test-force-exit", "src/**/*.int.ts"],
+        [
+      "--import",
+      "tsx",
+      "--test",
+      "--test-force-exit",
+      "--test-concurrency=1",
+      "src/**/*.int.ts",
+    ],
     {
       stdio: "inherit",
       env: {
