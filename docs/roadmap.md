@@ -52,12 +52,13 @@ Allow users to securely create accounts and authenticate.
 - [x] Create authentication middleware
 - [ ] Protect private routes
 - [ ] Create user profile
-- [ ] Test authentication
+- [x] Test authentication
 
 Notes: passwords are hashed with bcrypt (cost 12). Tokens are signed with
 HS256, last 7 days, and the secret must be at least 32 characters. The meeting
 and chat pages redirect to the login page when the saved token is missing or
-rejected. Other pages are not covered yet.
+rejected. Other pages are not covered yet. Sign-up, login, tokens and the
+"who am I" endpoint are covered by automatic tests.
 
 ---
 
@@ -77,7 +78,7 @@ Create persistent application data.
 - [x] Create MeetingParticipant model
 - [x] Create File model
 - [x] Run migrations
-- [ ] Test database operations
+- [x] Test database operations
 
 Notes: Prisma 8 workflow used here: edit prisma/contract.prisma, run
 `npx prisma contract emit` (from the server folder), then
@@ -85,7 +86,8 @@ Notes: Prisma 8 workflow used here: edit prisma/contract.prisma, run
 version>`, check that the plan lists only the intended changes, then
 `npx prisma db migrate`, then `npx prisma db verify`. The default origin in
 migrations/app/refs/db.json is out of date, so always pass --from. Run Prisma
-commands from the server folder, where prisma.config.ts lives.
+commands from the server folder, where prisma.config.ts lives. A second, empty
+database called nash_test has the same tables and is used only by the tests.
 
 ---
 
@@ -111,7 +113,8 @@ Create the backend foundation.
 Notes: validation covers sign-up, login, meeting creation, file uploads and user
 search. It is not complete for every field everywhere. Sign-up and login now
 hide unexpected error details; the rest of the API still needs the same
-treatment.
+treatment. The server is built by createApp() in src/app.ts, and server.ts only
+starts it, so tests can run their own copy.
 
 ---
 
@@ -178,8 +181,10 @@ Allow multiple participants in the same meeting.
 - [x] Handle connection failures
 - [ ] Improve meeting UI
 
-Notes: tested with two participants. Meetings with three or more people have
-not been tested yet, including two guests waiting at the same time.
+Notes: video was tested by hand with two participants. Meetings with three or
+more people have not been tested with real video. Joining, host approval and
+two guests waiting at the same time are covered by automatic tests over real
+socket connections.
 
 ---
 
@@ -245,10 +250,11 @@ Allow meeting participants to securely share files.
 Notes: uploads, listing and downloads need a login, an existing meeting, and
 being either the host or someone the host has admitted. Files are limited to
 10 MB and a fixed list of types, and are stored under random names in
-server/uploads. Known gaps: nothing deletes files when a meeting ends, files
-live on local disk instead of cloud storage, and the host cannot delete a file.
-The "not admitted" refusal and the "no login" refusal were tested; an upload
-sent to a wrong meeting ID was not.
+server/uploads. Automatic tests cover refused types, oversized and empty
+files, people who were not let in, files from another meeting, and that
+refused uploads leave nothing on disk. Known gaps: nothing deletes files when
+a meeting ends, files live on local disk instead of cloud storage, and the
+host cannot delete a file.
 
 ---
 
@@ -278,9 +284,11 @@ restarts or when the last person leaves the meeting. Anyone in the meeting can
 draw and clear the board. Undo and redo only affect your own drawings, and a
 redone drawing goes on top of everything else. Text is a single line of up to
 200 characters, and placed shapes and text cannot be moved or edited, only
-undone. Limits on the server: 500 items per board, 2,000 points per stroke and
-a cap on drawing events per second. Tested with two browser windows on one
-computer; three or more people and touch screens were not tested.
+undone. The rules for what the server accepts (colors, ids, point counts, text
+cleaning, board limits of 500 items, 2,000 points per stroke and 60,000 points
+per board) live in src/validation/whiteboard.ts and are covered by automatic
+tests. The socket events that carry drawings are not tested automatically, and
+three or more people and touch screens were not tested.
 
 ---
 
@@ -320,9 +328,11 @@ Done so far:
   minutes, 10 sign-ups per hour, 30 uploads per minute.
 - Sign-up and login validate their input and never send internal error text to
   the browser; login takes the same time for unknown and known emails.
-- Tokens use a pinned algorithm (HS256). JWT_SECRET is a random 64-character
-  value and the server refuses to start with one shorter than 32 characters.
-  .env is not tracked by git and was never committed.
+- Tokens use a pinned algorithm (HS256), on both the web checks and the socket
+  check; a test proves a token signed with another algorithm is refused (that
+  test is what found the checks were missing at first). JWT_SECRET is a random
+  64-character value and the server refuses to start with one shorter than 32
+  characters. .env is not tracked by git and was never committed.
 
 Still open:
 - Validate WebSocket events: the whiteboard events validate their input
@@ -345,15 +355,37 @@ Test Nash systematically.
 
 ### Tasks
 
-- [ ] Unit tests
-- [ ] API tests
-- [ ] Authentication tests
-- [ ] Authorization tests
-- [ ] Socket.IO tests
+- [x] Unit tests
+- [x] API tests
+- [x] Authentication tests
+- [x] Authorization tests
+- [x] Socket.IO tests
 - [ ] WebRTC manual testing
 - [ ] Multi-browser testing
 - [ ] Responsive testing
 - [ ] Error handling tests
+
+How the tests work:
+- `npm test` (in the server folder) runs the tests that need no database:
+  sign-up and login checks, the whiteboard rules, the file rules and the
+  database safety guard.
+- `npm run test:db` runs the tests that use a real database. It builds the
+  address of nash_test from the one in .env, gives the tests a throwaway
+  JWT_SECRET, and refuses to start unless the database name contains the word
+  "test". The tests start their own copy of the server on a spare port, create
+  random test accounts, and never touch the real nash database. PostgreSQL must
+  be running (the Windows service postgresql-x64-18 is set to start manually).
+  The test files run one at a time because several at once made the database
+  connection time out.
+- Covered: sign-up, login, tokens (garbage, forged, expired, wrong algorithm),
+  user search, creating meetings, the login, sign-up and upload rate limits,
+  every file rule and who may reach a meeting's files, and host approval over
+  real socket connections (waiting list, admit, deny, reload, people leaving,
+  a host who arrives late).
+- Not covered: chat, screen-share, file-change notices, WebRTC signaling and
+  the whiteboard events over sockets; anything in the browser pages; and error
+  handling outside sign-up and login. Video between people was only tested by
+  hand with two windows.
 
 ---
 
@@ -388,6 +420,8 @@ Notes to remember for deployment:
   would break them (and the Socket.IO rooms) unless a shared adapter is added.
 - Uploaded files are on local disk; move them to cloud storage.
 - Cameras and microphones only work on HTTPS (or localhost).
+- The tests must never be pointed at the production database; the test launcher
+  only accepts a database whose name contains "test".
 
 ---
 
